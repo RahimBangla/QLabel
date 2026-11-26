@@ -1,0 +1,175 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Quick Label Print</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23111315'/%3E%3Cpath d='M8 9h2v14H8zM12 9h1v14h-1zM15 9h2v14h-2zM19 9h1v14h-1zM22 9h2v14h-2z' fill='%23fff'/%3E%3Cpath d='M6 24h20' stroke='%23e8251a' stroke-width='2'/%3E%3C/svg%3E">
+<style>
+/*CSS*/
+</style>
+<style id="pageStyle"></style>
+</head>
+<body>
+<div class="app" id="app">
+  <header class="top">
+    <div class="brand"><span class="mark" id="brandMark"></span><span>Quick Label</span></div>
+    <div class="scan" id="scanbox">
+      <span id="scanIcon"></span>
+      <input id="scan" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Scan or type a barcode, press Enter" aria-label="Barcode to look up">
+      <span class="st" id="scanState">Ready</span>
+      <kbd title="Press F2 to jump here">F2</kbd>
+      <span class="laser" aria-hidden="true"></span>
+    </div>
+    <div class="qty" title="Labels per scan. Tip: type 5* before a code to print 5.">
+      <span>Qty</span>
+      <button type="button" class="qb" data-q="-1" aria-label="One less">&minus;</button>
+      <input id="qty" type="number" min="1" max="999" value="1" aria-label="Number of labels">
+      <button type="button" class="qb" data-q="1" aria-label="One more">+</button>
+    </div>
+    <div class="seg dark" id="modes" role="group" aria-label="What a scan does">
+      <button type="button" data-m="print" aria-pressed="true" title="A scan prints the label right away"><span class="l">Scan &amp; print</span><span class="s">Print</span></button>
+      <button type="button" data-m="queue" aria-pressed="false" title="A scan adds the label to the print list"><span class="l">Add to list</span><span class="s">List</span></button>
+      <button type="button" data-m="look" aria-pressed="false" title="A scan shows the label without printing">Look up</button>
+    </div>
+    <button type="button" class="btn pri big" id="printBtn"><span id="printIcon"></span><span id="printLbl">Print 1 label</span></button>
+    <button type="button" class="btn dk" id="helpBtn" aria-label="Printer setup help" title="Printer setup">?</button>
+  </header>
+
+  <main class="main">
+    <aside class="side" id="side">
+      <nav class="tabs" role="tablist">
+        <button type="button" role="tab" data-tab="data" aria-selected="true"><span class="l">Label data</span><span class="s">Data</span></button>
+        <button type="button" role="tab" data-tab="list" aria-selected="false"><span class="l">Print list</span><span class="s">List</span><b id="qCount"></b></button>
+        <button type="button" role="tab" data-tab="products" aria-selected="false">Products</button>
+        <button type="button" role="tab" data-tab="settings" aria-selected="false">Settings</button>
+      </nav>
+
+      <section class="pane" data-pane="data">
+        <div id="nf" class="notice" hidden></div>
+        <div class="g2" id="dataForm">
+          <label class="fl span2"><span>Barcode</span><input type="text" id="d-barcode" data-d="barcode" autocomplete="off" spellcheck="false"></label>
+          <label class="fl span2"><span>Product name</span><input type="text" id="d-name" data-d="name" autocomplete="off"></label>
+          <label class="fl"><span>Price</span><input type="text" id="d-price" data-d="price" inputmode="decimal" autocomplete="off"></label>
+          <label class="fl"><span>MRP</span><input type="text" id="d-mrp" data-d="mrp" inputmode="decimal" autocomplete="off"></label>
+          <label class="fl"><span>Unit or size</span><input type="text" id="d-unit" data-d="unit" autocomplete="off"></label>
+          <label class="fl"><span>Code (SKU)</span><input type="text" id="d-sku" data-d="sku" autocomplete="off"></label>
+          <label class="fl"><span>Packed on</span><input type="date" id="d-pkd" data-d="pkd"></label>
+          <label class="fl"><span>Expires on</span><input type="date" id="d-exp" data-d="exp"></label>
+        </div>
+        <div class="g2" id="extra" style="margin-top:10px"></div>
+        <div class="row wrap" style="margin-top:14px">
+          <button type="button" class="btn" id="saveProd">Save to products</button>
+          <button type="button" class="btn ghost" id="clearData">Clear</button>
+        </div>
+        <p class="hint">Press <b>Enter</b> in any box to print. Type <b>5*</b> before a code to print 5 at once.</p>
+        <h3>Recent prints</h3>
+        <ol class="list" id="recent"></ol>
+      </section>
+
+      <section class="pane" data-pane="list" hidden>
+        <div class="row">
+          <b id="qTotal">0 labels</b><span class="grow"></span>
+          <button type="button" class="btn ghost" id="qClear">Clear</button>
+          <button type="button" class="btn pri" id="qPrint">Print list</button>
+        </div>
+        <ol class="list" id="queue" style="margin-top:8px"></ol>
+        <p class="empty" id="qEmpty">Choose <b>Add to list</b> at the top, then scan products. Scanning the same product again adds one more. Print them all in one go when you are done.</p>
+      </section>
+
+      <section class="pane" data-pane="products" hidden>
+        <input type="search" id="pSearch" placeholder="Search name, barcode or code" aria-label="Search products">
+        <div class="row wrap" style="margin-top:10px">
+          <button type="button" class="btn pri" id="pImport">Import Excel or CSV</button>
+          <button type="button" class="btn" id="pPaste">Paste from Excel</button>
+          <button type="button" class="btn" id="pAdd">Add</button>
+          <button type="button" class="btn ib" id="pMore" aria-label="More product actions"></button>
+          <input type="file" id="pFile" accept=".xlsx,.xlsm,.csv,.tsv,.txt,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv" hidden>
+        </div>
+        <div class="notice soft" id="pDemo" style="margin-top:12px" hidden>These are <b>sample products</b> so you can try scanning. Import your own list and they disappear.</div>
+        <p class="meta" id="pCount"></p>
+        <ol class="list" id="plist"></ol>
+      </section>
+
+      <section class="pane" data-pane="settings" hidden>
+        <h3>Shop and prices</h3>
+        <label class="fl"><span>Shop name, printed wherever a design uses {shop}</span><input type="text" id="s-shop" data-s="shop"></label>
+        <div style="height:10px"></div>
+        <div class="g2">
+          <label class="fl"><span>Currency sign</span><input type="text" id="s-currency" data-s="currency"></label>
+          <label class="fl"><span>Decimals</span><select id="s-decimals" data-s="decimals"><option value="0">0 (৳90)</option><option value="2">2 (৳90.00)</option></select></label>
+          <label class="fl"><span>Digits on labels</span><select id="s-digits" data-s="digits"><option value="en">English 0–9</option><option value="bn">Bangla ০–৯</option></select></label>
+          <label class="fl"><span>Date style</span><select id="s-dateFmt" data-s="dateFmt"></select></label>
+        </div>
+        <h3>Scanning</h3>
+        <label class="fl"><span>When a scanned code is not in Products</span><select id="s-notFound" data-s="notFound"><option value="ask">Ask for the name and price</option><option value="print">Print it with just the barcode</option></select></label>
+        <label class="chk"><input type="checkbox" id="s-beep" data-s="beep"> Beep on scan</label>
+        <div id="webPrinting">
+          <h3>Direct printing</h3>
+          <p class="meta" id="directInfo" style="margin:0 0 10px"></p>
+          <button type="button" class="btn pri" id="setupBtn">Set up direct printing</button>
+        </div>
+        <div id="hostPrinting" hidden>
+          <h3>Printer</h3>
+          <label class="fl"><span>Print to</span><select id="s-printer" data-s="printer"></select></label>
+          <p class="hint" style="margin:6px 0 10px">Labels go straight to this printer, with no print window. A design can use its own printer on the Label panel.</p>
+          <button type="button" class="btn" id="prRefresh">Find printers again</button>
+          <label class="chk" style="margin-top:14px"><input type="checkbox" id="s-autostart"> Open Quick Label when Windows starts</label>
+        </div>
+        <h3>Print defaults</h3>
+        <div class="g2">
+          <label class="fl"><span>Copies per print</span><input type="number" id="s-copies" data-s="copies" min="1" max="999"></label>
+          <label class="fl"><span>Design at start</span><select id="s-startTpl" data-s="startTpl"></select></label>
+        </div>
+        <label class="chk"><input type="checkbox" id="s-resetQty" data-s="resetQty"> Go back to this many copies after each print</label>
+        <label class="chk"><input type="checkbox" id="s-outline" data-s="outline"> Print label outlines (for testing on plain paper)</label>
+        <button type="button" class="btn" id="calBtn">Print calibration label</button>
+        <h3>Designer</h3>
+        <label class="chk"><input type="checkbox" id="s-grid" data-s="grid"> Snap to 0.5 mm while dragging (hold Alt to move freely)</label>
+        <h3>Backup</h3>
+        <p class="hint" id="bkHint" style="margin:0 0 8px">Designs, products and settings are kept in this browser on this computer. Save a backup file to move them to another counter.</p>
+        <div class="row wrap"><button type="button" class="btn" id="bkSave">Save backup</button><button type="button" class="btn" id="bkLoad">Restore backup</button><button type="button" class="btn ghost danger" id="resetTpl">Restore built-in designs</button></div>
+        <input type="file" id="bkFile" accept=".json,application/json" hidden>
+        <p class="meta" id="storeInfo"></p>
+        <div class="hostonly"><p class="meta" id="appInfo"></p><button type="button" class="btn" id="bkOpen">Open backup folder</button></div>
+      </section>
+    </aside>
+
+    <section class="center">
+      <div class="tools" id="tools">
+        <select id="tplSel" aria-label="Label design"></select>
+        <button type="button" class="btn ib" id="tplMenu" aria-label="Design actions"></button>
+        <span class="sep"></span>
+        <button type="button" class="btn" data-add="text"></button>
+        <button type="button" class="btn" data-add="field"></button>
+        <button type="button" class="btn" data-add="barcode"></button>
+        <button type="button" class="btn" data-add="qr"></button>
+        <button type="button" class="btn" data-add="line"></button>
+        <button type="button" class="btn" data-add="box"></button>
+        <button type="button" class="btn" data-add="image"></button>
+      </div>
+      <div class="stage" id="stage">
+        <div class="strip" id="strip">
+          <div class="liner" id="liner"><div class="track" id="track"></div></div>
+          <div class="ov" id="ov"></div>
+          <svg class="rul" id="rulX" aria-hidden="true"></svg>
+          <svg class="rul" id="rulY" aria-hidden="true"></svg>
+        </div>
+      </div>
+      <div class="foot"><div class="fi" id="foot"></div><span class="zoom"><button type="button" class="btn ib ghost" id="undoBtn" aria-label="Undo" title="Undo (Ctrl+Z)"></button><button type="button" class="btn ib ghost" id="redoBtn" aria-label="Redo" title="Redo (Ctrl+Y)"></button><span class="vsep"></span><button type="button" class="btn ib ghost" data-z="-1" aria-label="Zoom out" title="Zoom out">&minus;</button><button type="button" class="btn ghost" data-z="0" id="zoomLbl" title="Fit to window">Fit</button><button type="button" class="btn ib ghost" data-z="1" aria-label="Zoom in" title="Zoom in">+</button></span></div>
+    </section>
+
+    <aside class="insp" id="insp" aria-label="Properties"></aside>
+  </main>
+</div>
+<div id="print-root" aria-hidden="true"></div>
+<div id="toast" role="status" aria-live="polite"></div>
+<div class="mbg" id="modal" hidden><div class="modal" role="dialog" aria-modal="true" aria-labelledby="mTitle"><h2 id="mTitle"></h2><div id="mBody"></div><div class="mact" id="mAct"></div></div></div>
+<script>
+/*CODES*/
+</script>
+<script>
+/*APP*/
+</script>
+</body>
+</html>
