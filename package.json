@@ -2,13 +2,15 @@
   "name": "quick-label",
   "productName": "Quick Label",
   "version": "1.0.0",
-  "description": "Barcode label designer with scan-to-print for Windows",
+  "description": "Barcode label designer with scan-to-print",
+  "author": "Abdur Rahim (https://rahimbangla.com)",
   "main": "main.js",
   "private": true,
   "scripts": {
     "start": "electron .",
     "web": "node web-src/build.mjs",
-    "dist": "node web-src/build.mjs && node build/build.mjs"
+    "dist": "node web-src/build.mjs && node build/build.mjs",
+    "android": "node web-src/build.mjs && gradle -p android assembleRelease bundleRelease"
   },
   "devDependencies": {
     "@electron/asar": "^3.2.17",

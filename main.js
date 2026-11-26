@@ -1,6 +1,6 @@
 'use strict';
 /* Quick Label desktop: one window running the label tool, with silent printing,
-   printer list, start-with-Windows and daily backups provided over IPC. */
+   printer list, start-at-login and daily backups provided over IPC. */
 const { app, BrowserWindow, ipcMain, protocol, net, Menu, shell } = require('electron');
 const path = require('path');
 const fs = require('fs');
@@ -13,8 +13,8 @@ protocol.registerSchemesAsPrivileged([
 
 const WEB = path.join(__dirname, 'docs');
 const AUMID = 'com.quicklabel.app';
-app.setAppUserModelId(AUMID);
-const ICON = path.join(__dirname, 'icon.ico');
+if (process.platform === 'win32') app.setAppUserModelId(AUMID); // Windows-only API
+const ICON = path.join(__dirname, process.platform === 'win32' ? 'icon.ico' : 'icon.png');
 let win = null;
 
 if (!app.requestSingleInstanceLock()) {
@@ -39,7 +39,8 @@ function start() {
     if (!file.startsWith(WEB + path.sep)) return new Response('Not found', { status: 404 });
     return net.fetch(pathToFileURL(file).toString());
   });
-  Menu.setApplicationMenu(null);
+  // macOS needs the Edit menu for Cmd+C / Cmd+V / Cmd+Q to work in text boxes.
+  Menu.setApplicationMenu(process.platform === 'darwin' ? Menu.buildFromTemplate([{ role: 'appMenu' }, { role: 'editMenu' }]) : null);
 
   win = new BrowserWindow({
     width: 1366,

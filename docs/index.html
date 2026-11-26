@@ -69,6 +69,7 @@ svg{flex:none}
 .seg.full button{flex:1}
 .btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:36px;padding:0 12px;border:1px solid var(--line);border-radius:7px;background:var(--panel);font-size:14px;font-weight:600;white-space:nowrap}
 .btn:hover{background:var(--panel2)}
+a.btn{color:inherit;text-decoration:none}
 .btn:disabled{opacity:.4;cursor:default}
 .btn.pri{background:var(--red);border-color:var(--red);color:#fff}
 .btn.pri:hover{background:var(--red2);border-color:var(--red2)}
@@ -399,7 +400,7 @@ body.dropping::after{content:"Drop the Excel or CSV file to import products";pos
           <label class="fl"><span>Print to</span><select id="s-printer" data-s="printer"></select></label>
           <p class="hint" style="margin:6px 0 10px">Labels go straight to this printer, with no print window. A design can use its own printer on the Label panel.</p>
           <button type="button" class="btn" id="prRefresh">Find printers again</button>
-          <label class="chk" style="margin-top:14px"><input type="checkbox" id="s-autostart"> Open Quick Label when Windows starts</label>
+          <label class="chk" style="margin-top:14px"><input type="checkbox" id="s-autostart"> Open Quick Label when the computer starts</label>
         </div>
         <h3>Print defaults</h3>
         <div class="g2">
@@ -417,6 +418,16 @@ body.dropping::after{content:"Drop the Excel or CSV file to import products";pos
         <input type="file" id="bkFile" accept=".json,application/json" hidden>
         <p class="meta" id="storeInfo"></p>
         <div class="hostonly"><p class="meta" id="appInfo"></p><button type="button" class="btn" id="bkOpen">Open backup folder</button></div>
+        <h3>Download the app</h3>
+        <p class="hint" style="margin:0 0 8px">The computer apps print straight to the label printer with no print window.</p>
+        <div class="row wrap">
+          <a class="btn" href="https://github.com/RahimBangla/QLabel/releases/latest/download/Quick-Label-Setup.exe">Windows</a>
+          <a class="btn" href="https://github.com/RahimBangla/QLabel/releases/latest/download/Quick-Label-mac-arm64.dmg">macOS (Apple chip)</a>
+          <a class="btn" href="https://github.com/RahimBangla/QLabel/releases/latest/download/Quick-Label-mac-x64.dmg">macOS (Intel)</a>
+          <a class="btn" href="https://github.com/RahimBangla/QLabel/releases/latest/download/quick-label_amd64.deb">Linux (.deb)</a>
+          <a class="btn" href="https://github.com/RahimBangla/QLabel/releases/latest/download/Quick-Label.apk">Android</a>
+        </div>
+        <p class="meta">&copy; 2026 Quick Label. Developed by Abdur Rahim &middot; <a href="https://rahimbangla.com" target="_blank" rel="noopener">rahimbangla.com</a></p>
       </section>
     </aside>
 
@@ -2136,7 +2147,9 @@ async function doPrintJob(items, opt) {
   const t0 = performance.now();
   try { window.print(); } catch (e) { toast('This browser blocked printing. Open the file directly in Chrome or Edge.', 'err'); return 0; }
   if (total <= 40) notePrintMode(performance.now() - t0 < 1500 ? 'direct' : 'dialog');
-  setTimeout(() => { root.textContent = ''; }, 1500);
+  // The Android app prints after the user picks a printer, so it keeps the labels until it fires afterprint.
+  if (window.QLAndroid) window.addEventListener('afterprint', () => { root.textContent = ''; }, { once: true });
+  else setTimeout(() => { root.textContent = ''; }, 1500);
   return total;
 }
 function done(n) {
@@ -2357,7 +2370,7 @@ function pickFile(accept, cb) {
 S.printers = [];
 function printerOpts(sel, forDesign) {
   const def = S.printers.find(p => p.isDefault);
-  let h = forDesign ? `<option value="">Same as Settings</option>` : `<option value="">Windows default printer${def ? ' (' + esc(def.displayName) + ')' : ''}</option>`;
+  let h = forDesign ? `<option value="">Same as Settings</option>` : `<option value="">Default printer${def ? ' (' + esc(def.displayName) + ')' : ''}</option>`;
   h += S.printers.map(p => `<option value="${esc(p.name)}"${p.name === sel ? ' selected' : ''}>${esc(p.displayName || p.name)}</option>`).join('');
   if (sel && !S.printers.some(p => p.name === sel)) h += `<option value="${esc(sel)}" selected>${esc(sel)} (not found)</option>`;
   return h;
@@ -2805,7 +2818,10 @@ async function boot() {
   if (HOST) {
     loadPrinters(false);
     HOST.autostart().then(on => { $('#s-autostart').checked = !!on; }).catch(() => 0);
-    HOST.info().then(i => { $('#appInfo').textContent = `Quick Label ${i.version} for Windows. Backups are saved to ${i.backups}, keeping the last 14 days.`; }).catch(() => 0);
+    HOST.info().then(i => {
+      $('#appInfo').textContent = `Quick Label ${i.version} for ${{ win32: 'Windows', darwin: 'macOS', linux: 'Linux' }[i.platform] || i.platform}. Backups are saved to ${i.backups}, keeping the last 14 days.`;
+      if (i.platform === 'linux') $('#s-autostart').closest('label').hidden = true; // Electron cannot set login items on Linux
+    }).catch(() => 0);
     setTimeout(backupNow, 8000);
     bkTimer = setInterval(backupNow, 10 * 60 * 1000);
     window.addEventListener('beforeunload', backupNow);

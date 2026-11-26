@@ -1,5 +1,5 @@
 'use strict';
-// The only bridge between the label tool and Windows. The page sees window.qlHost.
+// The only bridge between the label tool and the computer. The page sees window.qlHost.
 const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('qlHost', {

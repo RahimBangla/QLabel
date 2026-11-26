@@ -1,0 +1,33 @@
+// Quick Label for Android: bundles ../docs/index.html in a WebView. Build: gradle -p android assembleRelease
+plugins { id 'com.android.application' version '9.5.1' }
+
+// One version for every app: the one in package.json.
+def pkg = new groovy.json.JsonSlurper().parse(file('../package.json'))
+def (major, minor, patch) = pkg.version.tokenize('.-').take(3).collect { it as int }
+
+android {
+    namespace = 'com.quicklabel.app'
+    compileSdk = 36
+    defaultConfig {
+        applicationId = 'com.quicklabel.app'
+        minSdk = 29
+        targetSdk = 36
+        versionCode = major * 10000 + minor * 100 + patch
+        versionName = pkg.version
+    }
+    sourceSets { main { assets.srcDirs = ['../docs'] } }
+    signingConfigs {
+        // Android only installs an update signed with the same key, so releases need QL_KEYSTORE (see README).
+        release {
+            if (System.getenv('QL_KEYSTORE')) {
+                storeFile = file(System.getenv('QL_KEYSTORE'))
+                storePassword = System.getenv('QL_KEYSTORE_PASSWORD')
+                keyAlias = System.getenv('QL_KEY_ALIAS') ?: 'quicklabel'
+                keyPassword = System.getenv('QL_KEYSTORE_PASSWORD')
+            }
+        }
+    }
+    buildTypes {
+        release { signingConfig = System.getenv('QL_KEYSTORE') ? signingConfigs.release : signingConfigs.debug }
+    }
+}

@@ -1340,7 +1340,9 @@ async function doPrintJob(items, opt) {
   const t0 = performance.now();
   try { window.print(); } catch (e) { toast('This browser blocked printing. Open the file directly in Chrome or Edge.', 'err'); return 0; }
   if (total <= 40) notePrintMode(performance.now() - t0 < 1500 ? 'direct' : 'dialog');
-  setTimeout(() => { root.textContent = ''; }, 1500);
+  // The Android app prints after the user picks a printer, so it keeps the labels until it fires afterprint.
+  if (window.QLAndroid) window.addEventListener('afterprint', () => { root.textContent = ''; }, { once: true });
+  else setTimeout(() => { root.textContent = ''; }, 1500);
   return total;
 }
 function done(n) {
@@ -1561,7 +1563,7 @@ function pickFile(accept, cb) {
 S.printers = [];
 function printerOpts(sel, forDesign) {
   const def = S.printers.find(p => p.isDefault);
-  let h = forDesign ? `<option value="">Same as Settings</option>` : `<option value="">Windows default printer${def ? ' (' + esc(def.displayName) + ')' : ''}</option>`;
+  let h = forDesign ? `<option value="">Same as Settings</option>` : `<option value="">Default printer${def ? ' (' + esc(def.displayName) + ')' : ''}</option>`;
   h += S.printers.map(p => `<option value="${esc(p.name)}"${p.name === sel ? ' selected' : ''}>${esc(p.displayName || p.name)}</option>`).join('');
   if (sel && !S.printers.some(p => p.name === sel)) h += `<option value="${esc(sel)}" selected>${esc(sel)} (not found)</option>`;
   return h;
@@ -2009,7 +2011,10 @@ async function boot() {
   if (HOST) {
     loadPrinters(false);
     HOST.autostart().then(on => { $('#s-autostart').checked = !!on; }).catch(() => 0);
-    HOST.info().then(i => { $('#appInfo').textContent = `Quick Label ${i.version} for Windows. Backups are saved to ${i.backups}, keeping the last 14 days.`; }).catch(() => 0);
+    HOST.info().then(i => {
+      $('#appInfo').textContent = `Quick Label ${i.version} for ${{ win32: 'Windows', darwin: 'macOS', linux: 'Linux' }[i.platform] || i.platform}. Backups are saved to ${i.backups}, keeping the last 14 days.`;
+      if (i.platform === 'linux') $('#s-autostart').closest('label').hidden = true; // Electron cannot set login items on Linux
+    }).catch(() => 0);
     setTimeout(backupNow, 8000);
     bkTimer = setInterval(backupNow, 10 * 60 * 1000);
     window.addEventListener('beforeunload', backupNow);
