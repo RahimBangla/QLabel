@@ -1,6 +1,6 @@
 'use strict';
 /* Quick Label desktop: one window running the label tool, with silent printing,
-   printer list, start-with-Windows and daily backups provided over IPC. */
+   printer list, start-at-login and daily backups provided over IPC. */
 const { app, BrowserWindow, ipcMain, protocol, net, Menu, shell } = require('electron');
 const path = require('path');
 const fs = require('fs');
@@ -12,9 +12,9 @@ protocol.registerSchemesAsPrivileged([
 ]);
 
 const WEB = path.join(__dirname, 'docs');
-const AUMID = 'com.quicklabel.app';
-app.setAppUserModelId(AUMID);
-const ICON = path.join(__dirname, 'icon.ico');
+const AUMID = 'com.rahimbangla.quicklabel';
+if (process.platform === 'win32') app.setAppUserModelId(AUMID); // Windows-only API
+const ICON = path.join(__dirname, process.platform === 'win32' ? 'icon.ico' : 'icon.png');
 let win = null;
 
 if (!app.requestSingleInstanceLock()) {
@@ -39,7 +39,8 @@ function start() {
     if (!file.startsWith(WEB + path.sep)) return new Response('Not found', { status: 404 });
     return net.fetch(pathToFileURL(file).toString());
   });
-  Menu.setApplicationMenu(null);
+  // macOS needs the Edit menu for Cmd+C / Cmd+V / Cmd+Q to work in text boxes.
+  Menu.setApplicationMenu(process.platform === 'darwin' ? Menu.buildFromTemplate([{ role: 'appMenu' }, { role: 'editMenu' }]) : null);
 
   win = new BrowserWindow({
     width: 1366,
@@ -142,6 +143,21 @@ ipcMain.handle('ql:print', (e, o) => new Promise(resolve => {
     resolve({ ok: false, reason: (err && err.message) || 'print failed' });
   }
 }));
+
+// Product API requests from the page (see docs/api.html). Made here, so the API needs no CORS setup.
+ipcMain.handle('ql:http', async (e, r) => {
+  try {
+    r = r || {};
+    const url = new URL(String(r.url));
+    if (url.protocol !== 'https:' && url.protocol !== 'http:') return { error: 'only http and https addresses work' };
+    const post = r.method === 'POST', headers = {};
+    for (const [k, v] of Object.entries(r.headers || {})) headers[String(k)] = String(v);
+    const res = await net.fetch(url.href, { method: post ? 'POST' : 'GET', headers, body: post && r.body ? String(r.body) : undefined, signal: AbortSignal.timeout(30000) });
+    return { status: res.status, text: await res.text() };
+  } catch (err) {
+    return { error: err && err.name === 'TimeoutError' ? 'the server did not answer within 30 seconds' : (err && err.message) || 'the request failed' };
+  }
+});
 
 ipcMain.handle('ql:autostart', (e, on) => {
   try {

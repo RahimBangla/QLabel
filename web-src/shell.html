@@ -17,6 +17,7 @@
     <div class="scan" id="scanbox">
       <span id="scanIcon"></span>
       <input id="scan" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Scan or type a barcode, press Enter" aria-label="Barcode to look up">
+      <button type="button" class="camb" id="camBtn" aria-label="Scan with the camera" title="Scan with the camera"></button>
       <span class="st" id="scanState">Ready</span>
       <kbd title="Press F2 to jump here">F2</kbd>
       <span class="laser" aria-hidden="true"></span>
@@ -104,6 +105,9 @@
         <h3>Scanning</h3>
         <label class="fl"><span>When a scanned code is not in Products</span><select id="s-notFound" data-s="notFound"><option value="ask">Ask for the name and price</option><option value="print">Print it with just the barcode</option></select></label>
         <label class="chk"><input type="checkbox" id="s-beep" data-s="beep"> Beep on scan</label>
+        <h3>Product API</h3>
+        <p class="meta" id="apiInfo" style="margin:0 0 10px"></p>
+        <div class="row wrap"><button type="button" class="btn" id="apiSetup">Set up product API</button><button type="button" class="btn" id="apiPullBtn" hidden>Pull all products</button></div>
         <div id="webPrinting">
           <h3>Direct printing</h3>
           <p class="meta" id="directInfo" style="margin:0 0 10px"></p>
@@ -114,7 +118,7 @@
           <label class="fl"><span>Print to</span><select id="s-printer" data-s="printer"></select></label>
           <p class="hint" style="margin:6px 0 10px">Labels go straight to this printer, with no print window. A design can use its own printer on the Label panel.</p>
           <button type="button" class="btn" id="prRefresh">Find printers again</button>
-          <label class="chk" style="margin-top:14px"><input type="checkbox" id="s-autostart"> Open Quick Label when Windows starts</label>
+          <label class="chk" style="margin-top:14px"><input type="checkbox" id="s-autostart"> Open Quick Label when the computer starts</label>
         </div>
         <h3>Print defaults</h3>
         <div class="g2">
@@ -132,6 +136,16 @@
         <input type="file" id="bkFile" accept=".json,application/json" hidden>
         <p class="meta" id="storeInfo"></p>
         <div class="hostonly"><p class="meta" id="appInfo"></p><button type="button" class="btn" id="bkOpen">Open backup folder</button></div>
+        <h3>Download the app</h3>
+        <p class="hint" style="margin:0 0 8px">The computer apps print straight to the label printer with no print window.</p>
+        <div class="row wrap">
+          <a class="btn" href="https://github.com/RahimBangla/QLabel/releases/latest/download/Quick-Label-Setup.exe">Windows</a>
+          <a class="btn" href="https://github.com/RahimBangla/QLabel/releases/latest/download/Quick-Label-mac-arm64.dmg">macOS (Apple chip)</a>
+          <a class="btn" href="https://github.com/RahimBangla/QLabel/releases/latest/download/Quick-Label-mac-x64.dmg">macOS (Intel)</a>
+          <a class="btn" href="https://github.com/RahimBangla/QLabel/releases/latest/download/quick-label_amd64.deb">Linux (.deb)</a>
+          <a class="btn" href="https://github.com/RahimBangla/QLabel/releases/latest/download/Quick-Label.apk">Android</a>
+        </div>
+        <p class="meta">&copy; 2026 Quick Label. Developed by Abdur Rahim &middot; <a href="https://rahimbangla.com" target="_blank" rel="noopener">rahimbangla.com</a></p>
       </section>
     </aside>
 
@@ -165,6 +179,9 @@
 <div id="print-root" aria-hidden="true"></div>
 <div id="toast" role="status" aria-live="polite"></div>
 <div class="mbg" id="modal" hidden><div class="modal" role="dialog" aria-modal="true" aria-labelledby="mTitle"><h2 id="mTitle"></h2><div id="mBody"></div><div class="mact" id="mAct"></div></div></div>
+<script>
+/*ZXING*/
+</script>
 <script>
 /*CODES*/
 </script>

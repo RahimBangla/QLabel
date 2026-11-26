@@ -9,7 +9,10 @@ const SRC = path.dirname(fileURLToPath(import.meta.url));
 const OUT = path.join(SRC, '..', 'docs', 'index.html');
 const read = f => fs.readFileSync(path.join(SRC, f), 'utf8');
 
+// ZXing (MIT) decodes barcodes and QR codes from the camera; inlined so the page works offline.
+const zxing = fs.readFileSync(path.join(SRC, '..', 'node_modules', '@zxing', 'library', 'umd', 'index.min.js'), 'utf8').replace(/\/\/# sourceMappingURL=.*$/m, '');
 const page = read('shell.html')
+  .replace('/*ZXING*/', () => zxing)
   .replace('/*CSS*/', () => read('app.css'))
   .replace('/*CODES*/', () => read('codes.js').replace("if (typeof module !== 'undefined') module.exports = Codes;", ''))
   .replace('/*APP*/', () => read('app.js'));

@@ -14,13 +14,13 @@ ManifestDPIAware true
   !define SRCDIR "..\dist\win-unpacked"
 !endif
 !ifndef OUTFILE
-  !define OUTFILE "..\dist\Quick-Label-Setup-${VERSION}.exe"
+  !define OUTFILE "..\dist\Quick-Label-Setup.exe"
 !endif
 !define APPNAME "Quick Label"
 !define EXENAME "Quick Label.exe"
 !define UNINAME "Uninstall Quick Label.exe"
 !define REGKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\QuickLabel"
-!define AUMID "com.quicklabel.app"
+!define AUMID "com.rahimbangla.quicklabel"
 
 Name "${APPNAME}"
 OutFile "${OUTFILE}"
@@ -37,13 +37,14 @@ VIAddVersionKey "ProductName" "${APPNAME}"
 VIAddVersionKey "FileDescription" "${APPNAME} Setup"
 VIAddVersionKey "FileVersion" "${VERSION}"
 VIAddVersionKey "ProductVersion" "${VERSION}"
-VIAddVersionKey "LegalCopyright" "${APPNAME}"
+VIAddVersionKey "LegalCopyright" "Copyright (c) 2026 Abdur Rahim. Developed by Abdur Rahim, rahimbangla.com"
+VIAddVersionKey "CompanyName" "Abdur Rahim"
 
 !define MUI_ICON "icon.ico"
 !define MUI_UNICON "icon.ico"
 !define MUI_ABORTWARNING
 !define MUI_WELCOMEPAGE_TITLE "Install ${APPNAME} ${VERSION}"
-!define MUI_WELCOMEPAGE_TEXT "Quick Label designs barcode labels and prints them straight to your label printer when you scan.$\r$\n$\r$\nIt installs for your Windows user and needs no administrator rights. If Quick Label is open, it will be closed. Your designs and products are kept."
+!define MUI_WELCOMEPAGE_TEXT "Quick Label designs barcode labels and prints them straight to your label printer when you scan.$\r$\n$\r$\nDeveloped by Abdur Rahim, rahimbangla.com$\r$\n$\r$\nIt installs for your Windows user and needs no administrator rights. If Quick Label is open, it will be closed. Your designs and products are kept."
 !define MUI_FINISHPAGE_RUN "$INSTDIR\${EXENAME}"
 !define MUI_FINISHPAGE_RUN_TEXT "Open Quick Label now"
 !insertmacro MUI_PAGE_WELCOME
@@ -80,7 +81,8 @@ Section "Install"
   CreateShortCut "$SMPROGRAMS\${APPNAME}.lnk" "$INSTDIR\${EXENAME}" "" "$INSTDIR\${EXENAME}" 0 SW_SHOWNORMAL "" "Design and print barcode labels"
   WriteRegStr HKCU "${REGKEY}" "DisplayName" "${APPNAME}"
   WriteRegStr HKCU "${REGKEY}" "DisplayVersion" "${VERSION}"
-  WriteRegStr HKCU "${REGKEY}" "Publisher" "${APPNAME}"
+  WriteRegStr HKCU "${REGKEY}" "Publisher" "Abdur Rahim"
+  WriteRegStr HKCU "${REGKEY}" "URLInfoAbout" "https://rahimbangla.com"
   WriteRegStr HKCU "${REGKEY}" "DisplayIcon" "$INSTDIR\${EXENAME},0"
   WriteRegStr HKCU "${REGKEY}" "InstallLocation" "$INSTDIR"
   WriteRegStr HKCU "${REGKEY}" "UninstallString" '"$INSTDIR\${UNINAME}"'

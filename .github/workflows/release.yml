@@ -1,0 +1,96 @@
+# Builds every app and publishes them as a GitHub release. The download links in
+# docs/index.html point at releases/latest/download/<file>, so the file names here must not change.
+# Run it: raise "version" in package.json, then push a tag:  git tag v1.0.1 && git push origin v1.0.1
+name: Release apps
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch: # builds the apps without releasing them (download them from the run page)
+
+permissions:
+  contents: write
+
+jobs:
+  desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - if: runner.os == 'Windows'
+        run: choco install nsis -y --no-progress
+      - run: npm run dist
+      - if: runner.os == 'macOS' # the runner is an Apple-chip Mac; build the Intel app too
+        run: node build/build.mjs
+        env:
+          QL_ARCH: x64
+      - uses: actions/upload-artifact@v4
+        with:
+          name: app-${{ runner.os }}
+          path: |
+            dist/*.exe
+            dist/*.dmg
+            dist/*.deb
+          if-no-files-found: error
+
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.8.1'
+      - run: npm ci --ignore-scripts # the page build inlines ZXing from node_modules
+      - run: node web-src/build.mjs
+      - name: Signing key
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.keystore"
+            echo "QL_KEYSTORE=$RUNNER_TEMP/release.keystore" >> "$GITHUB_ENV"
+          else
+            echo "::warning::ANDROID_KEYSTORE_BASE64 is not set. The APK is signed with a throwaway key, so phones cannot update it in place."
+          fi
+      - run: gradle -p android assembleRelease bundleRelease
+        env:
+          QL_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+      - run: |
+          mkdir -p dist
+          cp android/build/outputs/apk/release/*.apk dist/Quick-Label.apk
+          cp android/build/outputs/bundle/release/*.aab dist/Quick-Label.aab
+      - uses: actions/upload-artifact@v4
+        with:
+          name: app-android
+          path: |
+            dist/Quick-Label.apk
+            dist/Quick-Label.aab
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/')
+    needs: [desktop, android]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: out
+          merge-multiple: true
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ls -l out
+          gh release create "$GITHUB_REF_NAME" out/* --repo "$GITHUB_REPOSITORY" --title "Quick Label $GITHUB_REF_NAME" --generate-notes \
+            || gh release upload "$GITHUB_REF_NAME" out/* --repo "$GITHUB_REPOSITORY" --clobber

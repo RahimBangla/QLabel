@@ -1,0 +1,222 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Quick Label Product API Guide</title>
+<style>
+:root{--ink:#1d2125;--ink2:#4b555e;--line:#e3e7eb;--panel:#f5f7f9;--red:#c4141a}
+body{font:16px/1.6 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;max-width:860px;margin:40px auto;padding:0 16px;color:var(--ink);background:#fff}
+h1{font-size:30px;margin:0 0 4px}h2{font-size:22px;margin:40px 0 10px;padding-top:8px;border-top:1px solid var(--line)}h3{font-size:17px;margin:24px 0 6px}
+.d{color:var(--ink2);margin:0 0 24px}
+a{color:var(--red)}
+code{font:14px ui-monospace,Consolas,monospace;background:var(--panel);padding:1px 5px;border-radius:4px}
+pre{font:13px/1.5 ui-monospace,Consolas,monospace;background:var(--panel);padding:12px 14px;border-radius:8px;overflow:auto}
+pre code{background:none;padding:0}
+table{border-collapse:collapse;width:100%;font-size:15px;margin:10px 0}
+th,td{text-align:left;vertical-align:top;padding:7px 10px;border-bottom:1px solid var(--line)}
+th{background:var(--panel);font-weight:600}
+.note{background:#fff6e5;border-radius:8px;padding:10px 14px}
+nav ol{columns:2;margin:0;padding-left:20px}
+@media (max-width:640px){nav ol{columns:1}}
+</style>
+</head>
+<body>
+<h1>Quick Label Product API Guide</h1>
+<p class="d">For developers of ERP, POS and online shop systems · Quick Label 1.0 · Developed by Abdur Rahim, <a href="https://rahimbangla.com">rahimbangla.com</a></p>
+
+<p>Quick Label can read your product data over any HTTP API that answers in JSON. It makes two kinds of request, both optional: it <b>looks up a scanned code</b>, and it <b>pulls the whole product list</b>. You do not need to build anything special: shop staff point Quick Label at your existing endpoints in <b>Settings → Product API</b> and say where each field is in your JSON. If you are building an endpoint for Quick Label, the <a href="#contract">recommended contract</a> works with no field mapping at all.</p>
+
+<nav><ol>
+<li><a href="#requests">The two requests</a></li>
+<li><a href="#placeholders">Placeholders</a></li>
+<li><a href="#replies">Replies and field mapping</a></li>
+<li><a href="#paging">Pulling many pages</a></li>
+<li><a href="#auth">Sign-in methods</a></li>
+<li><a href="#contract">Recommended contract</a></li>
+<li><a href="#network">Network, CORS and security</a></li>
+<li><a href="#errors">Errors</a></li>
+<li><a href="#examples">Examples: REST, Odoo, WooCommerce</a></li>
+<li><a href="#test">Testing with curl</a></li>
+</ol></nav>
+
+<h2 id="requests">1. The two requests</h2>
+<table>
+<tr><th>Request</th><th>When Quick Label sends it</th><th>What it does with the reply</th></tr>
+<tr><td><b>Look up a scanned code</b></td><td>On a scan or a typed code: either only when the code is not already in Products, or on every scan (to get fresh prices). The shop picks which.</td><td>Takes the first product in the reply, saves it into Products, and shows, prints or lists its label. A 404 or an empty reply means "not found".</td></tr>
+<tr><td><b>Pull all products</b></td><td>When someone clicks <b>Pull all products</b> in Settings, and optionally each time Quick Label opens.</td><td>Adds new products and updates matching ones (matched by barcode, then by SKU). Products missing from the reply are kept.</td></tr>
+</table>
+<p>Each request is <code>GET</code>, or <code>POST</code> with a JSON body the shop writes. Quick Label always sends <code>Accept: application/json</code>, and <code>Content-Type: application/json</code> when there is a body. Requests time out after 30 seconds.</p>
+
+<h2 id="placeholders">2. Placeholders</h2>
+<p>These are replaced in the address, the POST body and the extra headers:</p>
+<table>
+<tr><th>Placeholder</th><th>Becomes</th><th>Example</th></tr>
+<tr><td><code>{code}</code></td><td>The scanned or typed code: a barcode, or the shop's own SKU</td><td><code>https://erp.example.com/api/products?barcode={code}</code></td></tr>
+<tr><td><code>{page}</code></td><td>The page number, from 1, when pulling all products</td><td><code>https://erp.example.com/api/products?page={page}</code></td></tr>
+<tr><td><code>{key}</code></td><td>The API key or secret entered under Sign-in</td><td><code>https://erp.example.com/api/products?api_key={key}</code></td></tr>
+</table>
+<p>In an address the value is URL-encoded. In a JSON body it is escaped for use inside a JSON string, so write it between quotes: <code>{"barcode": "{code}"}</code>. <code>{page}</code> is a number and can go without quotes: <code>{"page": {page}}</code>.</p>
+
+<h2 id="replies">3. Replies and field mapping</h2>
+<p>The reply must be JSON with a 2xx status. Quick Label needs to know two things about it:</p>
+<ol>
+<li><b>Where the products are.</b> A path to the list, such as <code>data.items</code> or <code>result</code>. Leave it empty when the reply itself is the list. A lookup may also answer with the one product object; Quick Label accepts that too.</li>
+<li><b>Which value is which field.</b> A path inside each product. Paths use dots for objects and numbers for list positions: <code>price.sale</code>, <code>barcodes[0]</code> or <code>barcodes.0</code>, <code>uom_id[1]</code>.</li>
+</ol>
+<table>
+<tr><th>Quick Label field</th><th>Default path</th><th>Type</th><th>Notes</th></tr>
+<tr><td>Barcode</td><td><code>barcode</code></td><td>string</td><td>EAN-13, EAN-8, UPC-A or any code. Send it as a string so leading zeros survive. Each product needs a barcode or a SKU.</td></tr>
+<tr><td>Product name</td><td><code>name</code></td><td>string</td><td>Any language, including Bangla.</td></tr>
+<tr><td>Price</td><td><code>price</code></td><td>number or string</td><td>The selling price. <code>"1,250.00"</code> and Bangla digits are read correctly.</td></tr>
+<tr><td>MRP</td><td><code>mrp</code></td><td>number or string</td><td>Maximum retail price, printed struck through when above the price.</td></tr>
+<tr><td>Unit or size</td><td><code>unit</code></td><td>string</td><td>For example <code>1 kg</code> or <code>500 ml</code>.</td></tr>
+<tr><td>Code (SKU)</td><td><code>sku</code></td><td>string</td><td>Your internal reference. Scans also match it.</td></tr>
+<tr><td>Expiry date</td><td>(none)</td><td>string</td><td><code>YYYY-MM-DD</code> is best; <code>DD/MM/YYYY</code> also works.</td></tr>
+<tr><td>Shelf life in days</td><td>(none)</td><td>integer</td><td>Quick Label sets expiry to the packing date plus this many days.</td></tr>
+</table>
+<p>A value that is itself an object or a list is kept as JSON text, so map to the part you want (for Odoo's <code>uom_id: [7, "kg"]</code>, use <code>uom_id[1]</code>).</p>
+
+<h2 id="paging">4. Pulling many pages</h2>
+<p>Quick Label supports the two common styles. It stops after 500 pages, and also stops if a page repeats the previous one (an API that ignores the page number).</p>
+<ul>
+<li><b>Next link in the reply.</b> Give the path to it, for example <code>links.next</code> or <code>next</code>. Quick Label follows it while it holds an address (absolute or relative to the request) and stops when it is empty or <code>null</code>.</li>
+<li><b>Page number.</b> Put <code>{page}</code> in the address or body. Quick Label asks for page 1, 2, 3 and so on, and stops at the first page with no products.</li>
+</ul>
+<p>Without either, the first reply is the whole list.</p>
+
+<h2 id="auth">5. Sign-in methods</h2>
+<table>
+<tr><th>Method in Settings</th><th>What Quick Label sends</th></tr>
+<tr><td>None</td><td>Nothing extra.</td></tr>
+<tr><td>Bearer token or JWT</td><td><code>Authorization: Bearer &lt;token&gt;</code>. The token is sent as entered; Quick Label does not decode or refresh a JWT, so give it a long-lived one.</td></tr>
+<tr><td>API key or secret</td><td><code>&lt;Header name&gt;: &lt;key&gt;</code>, for example <code>X-API-Key: k-123</code>. With the header name left empty, nothing is sent automatically and the key is used only where <code>{key}</code> appears (address, body, extra headers).</td></tr>
+<tr><td>Username and password (Basic)</td><td><code>Authorization: Basic base64(username:password)</code>, encoded as UTF-8.</td></tr>
+<tr><td>OAuth 2.0 client credentials</td><td>First <code>POST</code> to the token address with <code>Content-Type: application/x-www-form-urlencoded</code> and the body <code>grant_type=client_credentials&amp;client_id=…&amp;client_secret=…&amp;scope=…</code> (scope only when set). The reply must hold <code>access_token</code> and should hold <code>expires_in</code> (seconds; 3600 is assumed otherwise). Then every request carries <code>Authorization: Bearer &lt;access_token&gt;</code>. The token is reused until 30 seconds before it expires, and fetched again once if your API answers 401.</td></tr>
+</table>
+<p><b>Extra headers</b> (one <code>Name: value</code> per line) are sent with every request on top of the sign-in, for example a tenant ID, or a second secret: <code>X-API-Secret: {key}</code>. Interactive OAuth sign-in (authorization code with a login page) and request signing (HMAC) are not supported; issue a client-credentials client or a long-lived token for Quick Label instead.</p>
+
+<h2 id="contract">6. Recommended contract</h2>
+<p>If you add endpoints for Quick Label, use these shapes and the shop only has to enter two addresses and the sign-in: the default field paths match, and the products list path is <code>items</code> with next link <code>next</code>.</p>
+<h3>Look up one code</h3>
+<pre><code>GET /quicklabel/products/lookup?code=8901030865278
+Authorization: Bearer &lt;token&gt;
+
+200 OK
+{
+  "items": [
+    {
+      "barcode": "8901030865278",
+      "name": "Miniket Rice",
+      "price": 380,
+      "mrp": 395,
+      "unit": "5 kg",
+      "sku": "RICE-MK-5",
+      "exp": "2027-06-30",
+      "shelf_days": null
+    }
+  ]
+}</code></pre>
+<p>Match the code against both the barcode and the SKU. Answer <code>404</code> or <code>{"items": []}</code> when nothing matches.</p>
+<h3>List all products</h3>
+<pre><code>GET /quicklabel/products?page=1&amp;per_page=500
+Authorization: Bearer &lt;token&gt;
+
+200 OK
+{
+  "items": [ { "barcode": "…", "name": "…", "price": 380, "mrp": 395, "unit": "5 kg", "sku": "…" } ],
+  "next": "/quicklabel/products?page=2&amp;per_page=500"
+}</code></pre>
+<p>Set <code>"next": null</code> on the last page. Settings for this contract:</p>
+<table>
+<tr><th>Setting</th><th>Value</th></tr>
+<tr><td>Look up: address</td><td><code>https://erp.example.com/quicklabel/products/lookup?code={code}</code></td></tr>
+<tr><td>Pull all: address</td><td><code>https://erp.example.com/quicklabel/products?page=1&amp;per_page=500</code></td></tr>
+<tr><td>Next page link in the reply</td><td><code>next</code></td></tr>
+<tr><td>Products list</td><td><code>items</code></td></tr>
+<tr><td>Fields</td><td>Leave the defaults</td></tr>
+</table>
+
+<h2 id="network">7. Network, CORS and security</h2>
+<table>
+<tr><th>Quick Label runs as</th><th>How the request is made</th><th>What your server needs</th></tr>
+<tr><td>Windows, macOS or Linux app</td><td>By the app itself, like any program</td><td>Nothing special. <code>https</code> recommended; <code>http</code> works on a local network.</td></tr>
+<tr><td>Android app</td><td>By the app itself</td><td>Nothing special. <code>http</code> is allowed for servers on the shop's network; use <code>https</code> over the internet.</td></tr>
+<tr><td>Web page (<a href="https://qlabel.rahimbangla.com">qlabel.rahimbangla.com</a>)</td><td>By the browser</td><td><code>https</code> only, and CORS headers (below). Browsers block other sites' APIs without them.</td></tr>
+</table>
+<p>CORS headers for the web version, including on the answer to the <code>OPTIONS</code> preflight:</p>
+<pre><code>Access-Control-Allow-Origin: https://qlabel.rahimbangla.com
+Access-Control-Allow-Methods: GET, POST
+Access-Control-Allow-Headers: Authorization, Content-Type, X-API-Key   (plus any extra headers the shop sends)
+Access-Control-Max-Age: 600</code></pre>
+<p class="note"><b>Security.</b> Keys, passwords, client secrets and extra headers are stored only on the device that uses them, and Quick Label leaves them out of backup files. OAuth access tokens are kept in memory only. Give Quick Label read-only credentials limited to product data. Over plain <code>http</code> the credentials travel unencrypted, so use it only inside a trusted local network.</p>
+
+<h2 id="errors">8. Errors</h2>
+<ul>
+<li>Any status outside 200–299 is shown to the user with the first 160 characters of your reply, so put a short readable message in it, such as <code>{"error": "token expired"}</code>.</li>
+<li>For a lookup, <code>404</code> means "not in your system": Quick Label continues as for an unknown code, with no error shown.</li>
+<li>A reply that is not JSON, a timeout (30 seconds) and an unreachable server are shown as errors. A failed lookup never stops printing a product that is already in Products.</li>
+</ul>
+
+<h2 id="examples">9. Examples</h2>
+<h3>Any REST API</h3>
+<p>Reply <code>{"data": {"items": [{"ean": "…", "title": "…", "pricing": {"sale": 80, "list": 90}, "uom": [3, "kg"], "ref": "SKU-4"}]}, "links": {"next": "/api/products?page=2"}}</code>:</p>
+<table>
+<tr><th>Setting</th><th>Value</th></tr>
+<tr><td>Look up: address</td><td><code>https://api.example.com/api/products/lookup?barcode={code}</code></td></tr>
+<tr><td>Pull all: address · next link</td><td><code>https://api.example.com/api/products</code> · <code>links.next</code></td></tr>
+<tr><td>Products list</td><td><code>data.items</code></td></tr>
+<tr><td>Fields</td><td>Barcode <code>ean</code>, Name <code>title</code>, Price <code>pricing.sale</code>, MRP <code>pricing.list</code>, Unit <code>uom[1]</code>, SKU <code>ref</code></td></tr>
+<tr><td>Sign-in</td><td>Bearer token</td></tr>
+</table>
+
+<h3>Odoo 14 to 18 (JSON-RPC with an API key)</h3>
+<p>Create an API key for a user who may read products (Preferences → Account Security). You also need the database name and that user's numeric ID.</p>
+<table>
+<tr><th>Setting</th><th>Value</th></tr>
+<tr><td>Look up: address · method</td><td><code>https://odoo.example.com/jsonrpc</code> · POST</td></tr>
+<tr><td>Look up: body</td><td><pre><code>{"jsonrpc": "2.0", "method": "call", "params": {
+  "service": "object", "method": "execute_kw",
+  "args": ["mydb", 2, "{key}", "product.product", "search_read",
+           [["|", ["barcode", "=", "{code}"], ["default_code", "=", "{code}"]]],
+           {"fields": ["barcode", "name", "list_price", "default_code", "uom_id"], "limit": 1}]}}</code></pre></td></tr>
+<tr><td>Pull all: address · method</td><td><code>https://odoo.example.com/jsonrpc</code> · POST</td></tr>
+<tr><td>Pull all: body</td><td>The same with the domain <code>[["sale_ok", "=", true]]</code> and no <code>"limit"</code></td></tr>
+<tr><td>Products list</td><td><code>result</code></td></tr>
+<tr><td>Fields</td><td>Barcode <code>barcode</code>, Name <code>name</code>, Price <code>list_price</code>, SKU <code>default_code</code>, Unit <code>uom_id[1]</code>, MRP empty</td></tr>
+<tr><td>Sign-in</td><td>API key or secret, header name <b>empty</b>, key = the Odoo API key (it goes in at <code>{key}</code>)</td></tr>
+</table>
+<p>Odoo 19 and later also offer the External JSON-2 API: <code>POST /json/2/product.product/search_read</code> with <code>Authorization: bearer &lt;API key&gt;</code> (use Bearer sign-in) and a body such as <code>{"domain": [["barcode", "=", "{code}"]], "fields": ["barcode", "name", "list_price", "default_code"]}</code>; the reply is the list itself, so leave Products list empty. Check Odoo's documentation for your version.</p>
+
+<h3>WooCommerce (REST API v3)</h3>
+<p>Create a read-only REST API key in WooCommerce → Settings → Advanced → REST API. WooCommerce 9.2 and later store the barcode (GTIN, UPC, EAN or ISBN) in <code>global_unique_id</code>.</p>
+<table>
+<tr><th>Setting</th><th>Value</th></tr>
+<tr><td>Look up: address</td><td><code>https://shop.example.com/wp-json/wc/v3/products?sku={code}</code></td></tr>
+<tr><td>Pull all: address</td><td><code>https://shop.example.com/wp-json/wc/v3/products?per_page=100&amp;page={page}</code></td></tr>
+<tr><td>Products list</td><td>Empty (the reply is the list)</td></tr>
+<tr><td>Fields</td><td>Barcode <code>global_unique_id</code>, Name <code>name</code>, Price <code>price</code>, MRP <code>regular_price</code>, SKU <code>sku</code></td></tr>
+<tr><td>Sign-in</td><td>Username and password (Basic): consumer key as the username, consumer secret as the password. Use https.</td></tr>
+</table>
+
+<h2 id="test">10. Testing with curl</h2>
+<p>If these commands return your products as JSON, Quick Label can read them. In Quick Label, the <b>Test</b> button in Settings → Product API then shows the products exactly as they will be saved.</p>
+<pre><code># Bearer token
+curl -H "Accept: application/json" -H "Authorization: Bearer $TOKEN" \
+  "https://erp.example.com/quicklabel/products/lookup?code=8901030865278"
+
+# API key header
+curl -H "X-API-Key: $KEY" "https://erp.example.com/quicklabel/products?page=1"
+
+# OAuth 2.0 client credentials: get a token, then call the API with it
+curl -d grant_type=client_credentials -d client_id=$ID -d client_secret=$SECRET -d scope=products.read \
+  https://auth.example.com/oauth/token
+
+# Web version only: check the CORS answer
+curl -i -X OPTIONS -H "Origin: https://qlabel.rahimbangla.com" \
+  -H "Access-Control-Request-Method: GET" -H "Access-Control-Request-Headers: authorization" \
+  "https://erp.example.com/quicklabel/products?page=1"</code></pre>
+
+<p class="d" style="margin-top:40px">© 2026 Quick Label. Developed by Abdur Rahim · <a href="https://rahimbangla.com">rahimbangla.com</a> · <a href="privacy.html">Privacy policy</a></p>
+</body>
+</html>

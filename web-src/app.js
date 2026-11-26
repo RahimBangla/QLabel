@@ -22,6 +22,7 @@ const I = (d, fill) => `<svg viewBox="0 0 24 24" width="18" height="18" fill="${
 const IC = {
   printer: I('<path d="M7 8V3h10v5"/><path d="M7 17H5a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><path d="M7 13h10v8H7z"/>'),
   barcode: I('<path d="M3 5h2v14H3zM7 5h1v14H7zM10 5h2.5v14H10zM14.5 5h1v14h-1zM17.5 5h1v14h-1zM20 5h1.5v14H20z"/>', true),
+  camera: I('<path d="M4 8h3l2-3h6l2 3h3a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z"/><circle cx="12" cy="13" r="3.5"/>'),
   text: I('<path d="M5 6h14M12 6v13M9 19h6"/>'),
   field: I('<path d="M8.5 4C6.5 4 6 5 6 7v2.2c0 1.2-.8 2.3-2 2.8 1.2.5 2 1.6 2 2.8V17c0 2 .5 3 2.5 3M15.5 4c2 0 2.5 1 2.5 3v2.2c0 1.2.8 2.3 2 2.8-1.2.5-2 1.6-2 2.8V17c0 2-.5 3-2.5 3"/>'),
   qr: I('<path d="M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h2.5v2.5H14zM17.5 17.5H20V20h-2.5zM14 20h2M20 14v2"/>'),
@@ -1195,6 +1196,211 @@ function importReport(r) {
   if (lines.length === 1) toast(`Imported ${r.add} new, ${r.upd} updated`);
   else openModal({ title: 'Import finished', body: '<ul class="rep">' + lines.map(l => `<li>${l}</li>`).join('') + '</ul>' });
 }
+/* ---------- product API: look up scanned codes and pull all products from an ERP, POS or shop ----------
+   Replies go through rowToProduct and applyImport, exactly like an Excel import. Developer guide: docs/api.html */
+const API_DEF = {
+  on: false, lookup: 'missing', itemsPath: '', nextPath: '', pullOnStart: false, headers: '',
+  find: { url: '', method: 'GET', body: '' }, list: { url: '', method: 'GET', body: '' },
+  map: { barcode: 'barcode', name: 'name', price: 'price', mrp: 'mrp', unit: 'unit', sku: 'sku', exp: '', shelf_days: '' },
+  auth: { mode: 'none', token: '', header: 'X-API-Key', key: '', user: '', pass: '', tokenUrl: '', clientId: '', clientSecret: '', scope: '' }
+};
+const API_SECRETS = ['token', 'key', 'pass', 'clientSecret'];
+function apiCfg(s) {
+  const d = clone(API_DEF); s = s || S.settings.api || {};
+  return Object.assign(d, s, { find: Object.assign(d.find, s.find), list: Object.assign(d.list, s.list), map: Object.assign(d.map, s.map), auth: Object.assign(d.auth, s.auth) });
+}
+// Settings as written into backup files: API secrets and extra headers stay on this device.
+function shareableSettings() {
+  const s = clone(S.settings);
+  if (s.api) { s.api.headers = ''; if (s.api.auth) API_SECRETS.forEach(k => { s.api.auth[k] = ''; }); }
+  return s;
+}
+const jget = (o, p) => !p ? o : String(p).replace(/\[(\d+)\]/g, '.$1').split('.').filter(Boolean).reduce((v, k) => v == null ? undefined : v[k], o);
+const TKEYS = TARGETS.map(t => t[0]);
+
+/* Requests go through the desktop app or the Android app when there is one: no CORS limits there. */
+const httpWait = new Map();
+let httpSeq = 0;
+window.__qlHttpDone = (id, r) => { const f = httpWait.get(id); if (f) { httpWait.delete(id); f(r); } };
+async function httpSend(req) {
+  let r;
+  if (HOST && HOST.http) r = await HOST.http(req);
+  else if (window.QLAndroid && window.QLAndroid.http) r = await new Promise(res => { const id = 'h' + ++httpSeq; httpWait.set(id, res); window.QLAndroid.http(id, JSON.stringify(req)); });
+  else {
+    try {
+      const res = await fetch(req.url, { method: req.method, headers: req.headers, body: req.body || undefined, signal: AbortSignal.timeout(30000) });
+      r = { status: res.status, text: await res.text() };
+    } catch (e) {
+      r = { error: e.name === 'TimeoutError' ? 'the server did not answer within 30 seconds' : `could not reach ${new URL(req.url).host}. In a web browser the server must allow this page (CORS) and use https; see the API guide` };
+    }
+  }
+  if (r.error) throw new Error(r.error);
+  return r;
+}
+let oauthTok = null; // OAuth access token, kept in memory only
+const b64 = s => btoa(Array.from(new TextEncoder().encode(s), c => String.fromCharCode(c)).join(''));
+async function apiAuth(a, h, renew) {
+  const t = a.auth;
+  if (t.mode === 'bearer') h.Authorization = 'Bearer ' + t.token.trim();
+  else if (t.mode === 'apikey' && t.header.trim()) h[t.header.trim()] = t.key;
+  else if (t.mode === 'basic') h.Authorization = 'Basic ' + b64(t.user + ':' + t.pass);
+  else if (t.mode === 'oauth2') {
+    if (renew || !oauthTok || oauthTok.for !== t.tokenUrl + '|' + t.clientId || Date.now() > oauthTok.exp) {
+      const form = new URLSearchParams({ grant_type: 'client_credentials', client_id: t.clientId, client_secret: t.clientSecret });
+      if (t.scope.trim()) form.set('scope', t.scope.trim());
+      if (!/^https?:\/\//i.test(t.tokenUrl)) throw new Error('the token address must start with https://');
+      const r = await httpSend({ method: 'POST', url: t.tokenUrl, headers: { 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/json' }, body: form.toString() });
+      let j = null;
+      try { j = JSON.parse(r.text); } catch (e) { /* reported below */ }
+      if (r.status > 299 || !j || !j.access_token) throw new Error(`sign-in failed (${r.status}): ${String((j && (j.error_description || j.error)) || r.text).slice(0, 160)}`);
+      oauthTok = { for: t.tokenUrl + '|' + t.clientId, token: j.access_token, exp: Date.now() + Math.max(30, (+j.expires_in || 3600) - 30) * 1000 };
+    }
+    h.Authorization = 'Bearer ' + oauthTok.token;
+  }
+}
+// One request. {code}, {page} and {key} are filled in: encoded for the address, JSON-escaped for the body.
+async function apiCall(a, spec, vars) {
+  const fill = (s, enc) => String(s || '').replace(/\{(code|page|key)\}/g, (m, k) => enc(k === 'key' ? a.auth.key : String(vars[k] == null ? '' : vars[k])));
+  const url = vars.url || fill(spec.url, encodeURIComponent).trim();
+  if (!/^https?:\/\/[^\s/]+/i.test(url)) throw new Error('the address must start with https:// or http://');
+  const post = spec.method === 'POST', body = post ? fill(spec.body, v => JSON.stringify(v).slice(1, -1)) : '';
+  vars.used = url;
+  for (let tries = 0; ; tries++) {
+    const h = { Accept: 'application/json' };
+    if (body) h['Content-Type'] = 'application/json';
+    a.headers.split(/\r?\n/).forEach(l => { const i = l.indexOf(':'); if (i > 0 && l.slice(0, i).trim()) h[l.slice(0, i).trim()] = fill(l.slice(i + 1).trim(), v => v); });
+    await apiAuth(a, h, tries > 0);
+    const r = await httpSend({ method: post ? 'POST' : 'GET', url, headers: h, body });
+    if (r.status === 401 && a.auth.mode === 'oauth2' && !tries) continue; // the token ran out early: get a new one, once
+    if (r.status < 200 || r.status > 299) throw Object.assign(new Error(`the server answered ${r.status}${r.text ? ': ' + r.text.replace(/\s+/g, ' ').slice(0, 160) : ''}`), { status: r.status });
+    try { return r.text.trim() ? JSON.parse(r.text) : null; } catch (e) { throw new Error('the reply is not JSON: ' + r.text.slice(0, 120)); }
+  }
+}
+function apiItems(json, path) {
+  let v = path ? jget(json, path) : json;
+  if (v === undefined) v = json; // a lookup may answer with the one product itself
+  return Array.isArray(v) ? v : v && typeof v === 'object' ? [v] : [];
+}
+function apiProduct(it, map) {
+  const row = TKEYS.map(k => { const v = map[k] ? jget(it, map[k]) : undefined; return v == null ? '' : typeof v === 'object' ? JSON.stringify(v) : String(v); });
+  return rowToProduct(row, k => map[k] ? TKEYS.indexOf(k) : -1, []);
+}
+// Look a scanned code up; the product found is saved into Products like an imported one.
+async function apiFind(code) {
+  const a = apiCfg();
+  let json;
+  try { json = await apiCall(a, a.find, { code }); } catch (e) { if (e.status === 404) return null; throw e; }
+  const p = apiItems(json, a.itemsPath).map(it => apiProduct(it, a.map)).find(q => (q.barcode || q.sku) && !q._sci);
+  if (!p) return null;
+  applyImport([p], false);
+  return (p.barcode && byCode.get(p.barcode)) || (p.sku && bySku.get(String(p.sku).toLowerCase())) || p;
+}
+let apiBusy = false;
+async function apiPull(quiet) {
+  const a = apiCfg();
+  if (!a.list.url) { toast('Add the address for pulling all products: Settings, Product API.', 'err'); return; }
+  if (apiBusy) return;
+  apiBusy = true;
+  const paged = /\{page\}/.test(a.list.url + a.list.body), items = [];
+  let vars = { page: 1 }, first = '';
+  try {
+    for (let n = 0; n < 500; n++) {
+      $('#apiInfo').textContent = `Pulling products: page ${n + 1}, ${items.length} so far…`;
+      const json = await apiCall(a, a.list, vars), got = apiItems(json, a.itemsPath);
+      const sig = got.length ? JSON.stringify(got[0]) : '';
+      if (sig && sig === first) break; // the server ignores the page number
+      first = sig; items.push(...got);
+      const next = a.nextPath && jget(json, a.nextPath);
+      if (typeof next === 'string' && next) { vars = { url: new URL(next, vars.used).href, page: vars.page + 1 }; continue; }
+      if (paged && got.length && !vars.url) { vars = { page: vars.page + 1 }; continue; }
+      break;
+    }
+    if (!items.length) throw new Error('the reply had no products. Check "Where the products are" in Settings, Product API.');
+    const res = applyImport(items.map(it => apiProduct(it, a.map)), false);
+    S.settings.api = Object.assign(S.settings.api || {}, { pulledAt: new Date().toISOString(), pulled: items.length });
+    persist('settings');
+    if (quiet) toast(`Product API: ${res.add} new, ${res.upd} updated`); else importReport(res);
+  } catch (e) { toast('Product API: ' + e.message, 'err'); }
+  finally { apiBusy = false; renderApiInfo(); }
+}
+function renderApiInfo() {
+  const el = $('#apiInfo'); if (!el) return;
+  const a = apiCfg();
+  let host = '';
+  try { host = new URL((a.find.url || a.list.url).replace(/\{\w+\}/g, 'x')).host; } catch (e) { /* no address yet */ }
+  el.textContent = !a.on ? 'Off. Connect your ERP, POS or online shop to look up scanned codes and pull its product list.'
+    : [`On: ${host || 'no address yet'}.`, a.find.url ? (a.lookup === 'always' ? 'Every scan asks the API.' : 'Codes not in Products are asked from the API.') : '',
+      a.pulledAt ? `Last pull ${fmtDate(isoOf(new Date(a.pulledAt)))}: ${plural(a.pulled || 0, 'product')}.` : ''].filter(Boolean).join(' ');
+  $('#apiPullBtn').hidden = !(a.on && a.list.url);
+}
+function apiForm() {
+  const v = id => $('#' + id).value, a = apiCfg();
+  a.on = $('#a-on').checked; a.lookup = v('a-lk'); a.itemsPath = v('a-ip').trim(); a.nextPath = v('a-np').trim(); a.pullOnStart = $('#a-ps').checked; a.headers = v('a-hd');
+  a.find = { url: v('a-fu').trim(), method: v('a-fm'), body: v('a-fb') };
+  a.list = { url: v('a-lu').trim(), method: v('a-lm'), body: v('a-lb') };
+  $$('[data-amap]').forEach(i => { a.map[i.dataset.amap] = i.value.trim(); });
+  a.auth = { mode: v('a-am'), token: v('a-tk'), header: v('a-hn'), key: v('a-ky'), user: v('a-us'), pass: v('a-pw'), tokenUrl: v('a-tu').trim(), clientId: v('a-ci').trim(), clientSecret: v('a-cs'), scope: v('a-sc') };
+  return a;
+}
+function apiModal() {
+  const a = apiCfg(), t = a.auth;
+  const inp = (id, v, ph, type) => `<input type="${type || 'text'}" id="${id}" value="${esc(v)}" placeholder="${esc(ph || '')}" autocomplete="off" spellcheck="false">`;
+  const sel = (id, v, opts) => `<select id="${id}">${opts.map(([k, l]) => `<option value="${k}"${k === v ? ' selected' : ''}>${l}</option>`).join('')}</select>`;
+  const meth = (id, v) => sel(id, v, [['GET', 'GET'], ['POST', 'POST, with the body below']]);
+  const box = (id, v, ph) => `<textarea id="${id}" rows="3" spellcheck="false" placeholder="${esc(ph)}">${esc(v)}</textarea>`;
+  openModal({
+    title: 'Product API', wide: true,
+    body: `<div class="apim"><label class="chk"><input type="checkbox" id="a-on"${a.on ? ' checked' : ''}> Use a product API</label>
+    <p class="hint">Ask your ERP, POS or online shop for scanned codes, and pull its product list into Products. In addresses and bodies, <b>{code}</b> becomes the scanned code, <b>{page}</b> the page number and <b>{key}</b> the API key below. <a href="https://qlabel.rahimbangla.com/api.html" target="_blank" rel="noopener">API guide for developers</a></p>
+    <div class="sub">Look up a scanned code</div>
+    ${F('Address', inp('a-fu', a.find.url, 'https://erp.example.com/api/products?barcode={code}'))}
+    <div class="g2">${F('Method', meth('a-fm', a.find.method))}${F('Ask the API', sel('a-lk', a.lookup, [['missing', 'Only for codes not in Products'], ['always', 'On every scan, for fresh prices']]))}</div>
+    ${F('Body for POST (JSON)', box('a-fb', a.find.body, '{"barcode": "{code}"}'))}
+    <div class="sub">Pull all products</div>
+    ${F('Address', inp('a-lu', a.list.url, 'https://erp.example.com/api/products?page={page}'))}
+    <div class="g2">${F('Method', meth('a-lm', a.list.method))}${F('Next page link in the reply (optional)', inp('a-np', a.nextPath, 'links.next'))}</div>
+    ${F('Body for POST (JSON)', box('a-lb', a.list.body, '{"page": {page}}'))}
+    <label class="chk"><input type="checkbox" id="a-ps"${a.pullOnStart ? ' checked' : ''}> Pull all products each time Quick Label opens</label>
+    <div class="sub">Where the products are in the reply, and which fields to use</div>
+    ${F('Products list (leave empty when the reply is the list or the product)', inp('a-ip', a.itemsPath, 'data.items'))}
+    <div class="mapg">${TARGETS.map(([k, l]) => F(l, `<input type="text" data-amap="${k}" value="${esc(a.map[k])}" placeholder="${k === 'barcode' ? 'ean' : k === 'price' ? 'price.sale' : ''}" spellcheck="false">`)).join('')}</div>
+    <p class="hint">Write the path to each value in a product, like <b>price.sale</b> or <b>barcodes[0]</b>. Leave a field empty to skip it.</p>
+    <div class="sub">Sign-in</div>
+    ${F('Method', sel('a-am', t.mode, [['none', 'None'], ['bearer', 'Bearer token or JWT'], ['apikey', 'API key or secret'], ['basic', 'Username and password (Basic)'], ['oauth2', 'OAuth 2.0 client credentials']]))}
+    <div data-auth="bearer">${F('Token', inp('a-tk', t.token, 'eyJhbGciOi…', 'password'))}</div>
+    <div data-auth="apikey" class="g2">${F('Header name (empty: only {key} in the address or body)', inp('a-hn', t.header, 'X-API-Key'))}${F('API key or secret', inp('a-ky', t.key, '', 'password'))}</div>
+    <div data-auth="basic" class="g2">${F('Username', inp('a-us', t.user, ''))}${F('Password', inp('a-pw', t.pass, '', 'password'))}</div>
+    <div data-auth="oauth2">${F('Token address', inp('a-tu', t.tokenUrl, 'https://auth.example.com/oauth/token'))}
+      <div class="g2">${F('Client ID', inp('a-ci', t.clientId, ''))}${F('Client secret', inp('a-cs', t.clientSecret, '', 'password'))}</div>
+      <div>${F('Scope (optional)', inp('a-sc', t.scope, 'products.read'))}</div></div>
+    ${F('Extra headers, one per line', box('a-hd', a.headers, 'X-Tenant: shop-12\nX-API-Secret: {key}'))}
+    <p class="hint">Keys, passwords and extra headers stay on this device. Backup files leave them out, so enter them again on another counter.</p>
+    <div class="sub">Test</div>
+    <div class="apit">${inp('a-tc', '', 'A barcode to look up; empty tests pulling')}<button type="button" class="btn" id="a-test">Test</button></div>
+    <div id="a-out"></div></div>`,
+    actions: [{ label: 'Cancel' }, { label: 'Save', primary: true, run: () => {
+      const n = apiForm(), old = S.settings.api || {};
+      S.settings.api = Object.assign(n, { pulledAt: old.pulledAt, pulled: old.pulled });
+      oauthTok = null; persist('settings'); renderApiInfo(); toast(n.on ? 'Product API saved' : 'Product API is off');
+    } }]
+  });
+  const showAuth = () => $$('[data-auth]').forEach(d => { d.hidden = d.dataset.auth !== $('#a-am').value; });
+  $('#a-am').onchange = showAuth; showAuth();
+  $('#a-test').onclick = async () => {
+    const out = $('#a-out'), b = apiForm(), code = $('#a-tc').value.trim();
+    const spec = code && b.find.url ? b.find : b.list.url ? b.list : null;
+    if (!spec) { out.innerHTML = '<p class="info warn">Fill in an address first, and a barcode to test a lookup.</p>'; return; }
+    out.innerHTML = '<p class="info">Asking the server…</p>';
+    oauthTok = null;
+    try {
+      const json = await apiCall(b, spec, { code, page: 1 }), list = apiItems(json, b.itemsPath).slice(0, 5).map(it => apiProduct(it, b.map));
+      const cols = TARGETS.filter(([k]) => b.map[k]);
+      out.innerHTML = `<p class="info">${list.length ? `It works. ${spec === b.find ? 'Found' : 'First'} ${plural(list.length, 'product')} as Quick Label reads ${list.length === 1 ? 'it' : 'them'}:` : 'The server answered, but no products were found at the path above.'}</p>
+        ${list.length ? `<div class="tbl"><table><tr>${cols.map(([, l]) => `<th>${esc(l)}</th>`).join('')}</tr>${list.map(p => `<tr>${cols.map(([k]) => `<td>${esc(p[k] == null ? '' : p[k])}</td>`).join('')}</tr>`).join('')}</table></div>` : ''}
+        <div class="sub">The reply</div><pre class="apiraw">${esc(JSON.stringify(json, null, 2).slice(0, 4000))}</pre>`;
+    } catch (e) { out.innerHTML = `<p class="info warn">${esc(e.message)}</p>`; }
+  };
+}
 function pasteModal() {
   openModal({
     title: 'Paste from Excel', wide: true,
@@ -1340,7 +1546,9 @@ async function doPrintJob(items, opt) {
   const t0 = performance.now();
   try { window.print(); } catch (e) { toast('This browser blocked printing. Open the file directly in Chrome or Edge.', 'err'); return 0; }
   if (total <= 40) notePrintMode(performance.now() - t0 < 1500 ? 'direct' : 'dialog');
-  setTimeout(() => { root.textContent = ''; }, 1500);
+  // The Android app prints after the user picks a printer, so it keeps the labels until it fires afterprint.
+  if (window.QLAndroid) window.addEventListener('afterprint', () => { root.textContent = ''; }, { once: true });
+  else setTimeout(() => { root.textContent = ''; }, 1500);
   return total;
 }
 function done(n) {
@@ -1412,6 +1620,48 @@ function scanFx(ok, label) {
   scanT = setTimeout(() => { b.classList.remove('ok', 'bad'); $('#scanState').textContent = 'Ready'; }, 2600);
   beep(ok);
 }
+/* ---------- camera scanning: built-in or external camera, barcodes and QR codes (ZXing) ---------- */
+let camReader = null;
+const camStop = () => { if (camReader) { camReader.reset(); camReader = null; } };
+async function cameraScan() {
+  const Z = window.ZXing;
+  if (!Z || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { toast('Camera scanning is not available here.', 'err'); return; }
+  const hints = new Map([[Z.DecodeHintType.POSSIBLE_FORMATS, ['EAN_13', 'EAN_8', 'UPC_A', 'UPC_E', 'CODE_128', 'CODE_39', 'QR_CODE'].map(f => Z.BarcodeFormat[f])], [Z.DecodeHintType.TRY_HARDER, true]]);
+  openModal({
+    title: 'Scan with the camera',
+    body: `<video id="camVideo" class="camv" playsinline muted></video>
+      <label class="fl" id="camPick" hidden style="margin-top:10px"><span>Camera</span><select id="camSel"></select></label>
+      <p class="hint">Hold the barcode or QR code inside the picture, about a hand's width from the camera. With more than one camera, such as a USB camera, pick it from the Camera list.</p>`
+  });
+  modalDone = camStop;
+  const fail = e => {
+    camStop(); closeModal();
+    const n = e && e.name;
+    toast(n === 'NotAllowedError' ? 'Camera access was refused. Allow the camera for Quick Label and try again.' : n === 'NotFoundError' || n === 'OverconstrainedError' ? 'No camera was found.' : 'The camera could not start. ' + ((e && e.message) || ''), 'err');
+  };
+  const start = async id => {
+    camStop();
+    const r = camReader = new Z.BrowserMultiFormatReader(hints, 200);
+    await r.decodeFromVideoDevice(id || undefined, 'camVideo', res => {
+      if (!res || camReader !== r) return;
+      camStop(); closeModal(); handleScan(res.getText());
+    });
+    if (camReader !== r) r.reset(); // closed or switched while the permission prompt was open: release the late stream
+    return r;
+  };
+  try {
+    const r = await start();
+    if (camReader !== r) return; // closed, or already read a code
+    const cams = await r.listVideoInputDevices(), sel = $('#camSel');
+    if (!sel || cams.length < 2) return;
+    const track = $('#camVideo').srcObject && $('#camVideo').srcObject.getVideoTracks()[0];
+    sel.innerHTML = cams.map((c, i) => `<option value="${esc(c.deviceId)}">${esc(c.label || 'Camera ' + (i + 1))}</option>`).join('');
+    const now = track && track.getSettings().deviceId;
+    if (cams.some(c => c.deviceId === now)) sel.value = now; // else the first camera stays shown, never a blank box
+    sel.onchange = () => start(sel.value).catch(fail);
+    $('#camPick').hidden = false;
+  } catch (e) { fail(e); }
+}
 function focusScan() { const s = $('#scan'); if (document.activeElement !== s) s.focus({ preventScroll: true }); s.select(); }
 async function handleScan(raw) {
   let code = String(raw == null ? '' : raw).replace(/[\r\n\t]/g, '').trim();
@@ -1420,7 +1670,12 @@ async function handleScan(raw) {
   let qty = S.qty;
   const m = /^(\d{1,3})\*(.+)$/.exec(code);
   if (m) { qty = clamp(+m[1], 1, 999); code = m[2].trim(); }
-  const p = findProduct(code), mode = S.settings.mode;
+  let p = findProduct(code);
+  const mode = S.settings.mode, api = S.settings.api;
+  if (api && api.on && api.find && api.find.url && (api.lookup === 'always' || !p)) {
+    $('#scanState').textContent = 'Asking the API…';
+    try { p = (await apiFind(code)) || p; } catch (e) { if (!p) toast('Product API: ' + e.message, 'err'); }
+  }
   if (p) {
     scanFx(true, p.name || code);
     S.nf = null;
@@ -1561,7 +1816,7 @@ function pickFile(accept, cb) {
 S.printers = [];
 function printerOpts(sel, forDesign) {
   const def = S.printers.find(p => p.isDefault);
-  let h = forDesign ? `<option value="">Same as Settings</option>` : `<option value="">Windows default printer${def ? ' (' + esc(def.displayName) + ')' : ''}</option>`;
+  let h = forDesign ? `<option value="">Same as Settings</option>` : `<option value="">Default printer${def ? ' (' + esc(def.displayName) + ')' : ''}</option>`;
   h += S.printers.map(p => `<option value="${esc(p.name)}"${p.name === sel ? ' selected' : ''}>${esc(p.displayName || p.name)}</option>`).join('');
   if (sel && !S.printers.some(p => p.name === sel)) h += `<option value="${esc(sel)}" selected>${esc(sel)} (not found)</option>`;
   return h;
@@ -1578,7 +1833,7 @@ let bkDirty = true, bkTimer = 0;
 function backupNow() {
   if (!HOST || !HOST.backup || !bkDirty) return;
   bkDirty = false;
-  HOST.backup(JSON.stringify({ app: 'quick-label', v: 1, settings: S.settings, templates: S.templates, activeId: S.activeId, products: S.products })).catch(() => { bkDirty = true; });
+  HOST.backup(JSON.stringify({ app: 'quick-label', v: 1, settings: shareableSettings(), templates: S.templates, activeId: S.activeId, products: S.products })).catch(() => { bkDirty = true; });
 }
 function markBackup() { bkDirty = true; }
 function hostHelp() {
@@ -1716,6 +1971,9 @@ function wire() {
   $('#scan').addEventListener('keydown', e => {
     if (e.key === 'Enter' || (e.key === 'Tab' && e.target.value.trim())) { e.preventDefault(); handleScan(e.target.value); }
   });
+  $('#camBtn').addEventListener('click', cameraScan);
+  $('#apiSetup').addEventListener('click', apiModal);
+  $('#apiPullBtn').addEventListener('click', () => apiPull(false));
   $('#qty').addEventListener('input', e => { S.qty = clamp(parseInt(e.target.value, 10) || 1, 1, 999); updPrintBtn(); });
   $('#qty').addEventListener('change', e => { e.target.value = S.qty; });
   $$('.qb').forEach(b => b.addEventListener('click', () => { S.qty = clamp(S.qty + +b.dataset.q, 1, 999); $('#qty').value = S.qty; updPrintBtn(); }));
@@ -1818,7 +2076,7 @@ function wire() {
   });
 
   $('#calBtn').addEventListener('click', async () => { const L = tpl().layout; const n = await printJob([{ data: {}, qty: L.mode === 'sheet' ? 1 : clamp(Math.round(L.across) || 1, 1, 6) }], { tpl: calTemplate() }); if (n) done(n); });
-  $('#bkSave').addEventListener('click', () => download('quick-label-backup-' + todayISO() + '.json', JSON.stringify({ app: 'quick-label', v: 1, settings: S.settings, templates: S.templates, activeId: S.activeId, products: S.products }), 'application/json'));
+  $('#bkSave').addEventListener('click', () => download('quick-label-backup-' + todayISO() + '.json', JSON.stringify({ app: 'quick-label', v: 1, settings: shareableSettings(), templates: S.templates, activeId: S.activeId, products: S.products }), 'application/json'));
   $('#bkLoad').addEventListener('click', () => pickFile('.json', async txt => {
     let o; try { o = JSON.parse(txt); } catch (e) { o = null; }
     if (!o || o.app !== 'quick-label' || !Array.isArray(o.templates)) { toast('That is not a Quick Label backup', 'err'); return; }
@@ -1964,7 +2222,7 @@ async function checkStorage() {
 
 /* ---------- start ---------- */
 async function boot() {
-  $('#brandMark').innerHTML = IC.barcode; $('#scanIcon').innerHTML = IC.barcode; $('#printIcon').innerHTML = IC.printer;
+  $('#brandMark').innerHTML = IC.barcode; $('#scanIcon').innerHTML = IC.barcode; $('#camBtn').innerHTML = IC.camera; $('#printIcon').innerHTML = IC.printer;
   $('#tplMenu').innerHTML = IC.more; $('#pMore').innerHTML = IC.more; $('#undoBtn').innerHTML = IC.undo; $('#redoBtn').innerHTML = IC.redo;
   $$('[data-add]').forEach(b => { const k = b.dataset.add; b.innerHTML = (k === 'field' ? IC.field : ICON_OF[k]) + `<span>${ADD_LABEL[k]}</span>`; b.title = k === 'field' ? 'Add a product field' : 'Add ' + TYPE_NAMES[k].toLowerCase(); });
   const meas = document.createElement('div');
@@ -2005,11 +2263,16 @@ async function boot() {
     $('#webPrinting').hidden = true; $('#hostPrinting').hidden = false;
     $('#bkHint').textContent = 'Designs, products and settings are kept on this PC, and Quick Label saves a backup file of them every day. To move them to another counter, save a backup here and restore it there.';
   }
-  bindSettings(); bindValues(); wire(); histReset(); renderAll(); fitTools(); renderDirect(); renderStore(); checkStorage();
+  bindSettings(); bindValues(); wire(); histReset(); renderAll(); fitTools(); renderDirect(); renderStore(); checkStorage(); renderApiInfo();
+  const ac = apiCfg();
+  if (ac.on && ac.pullOnStart && ac.list.url) setTimeout(() => apiPull(true), 1500);
   if (HOST) {
     loadPrinters(false);
     HOST.autostart().then(on => { $('#s-autostart').checked = !!on; }).catch(() => 0);
-    HOST.info().then(i => { $('#appInfo').textContent = `Quick Label ${i.version} for Windows. Backups are saved to ${i.backups}, keeping the last 14 days.`; }).catch(() => 0);
+    HOST.info().then(i => {
+      $('#appInfo').textContent = `Quick Label ${i.version} for ${{ win32: 'Windows', darwin: 'macOS', linux: 'Linux' }[i.platform] || i.platform}. Backups are saved to ${i.backups}, keeping the last 14 days.`;
+      if (i.platform === 'linux') $('#s-autostart').closest('label').hidden = true; // Electron cannot set login items on Linux
+    }).catch(() => 0);
     setTimeout(backupNow, 8000);
     bkTimer = setInterval(backupNow, 10 * 60 * 1000);
     window.addEventListener('beforeunload', backupNow);
